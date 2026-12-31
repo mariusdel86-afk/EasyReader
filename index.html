@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Easy Reader</title><link rel="icon" href="logo.png">
+<style>
+:root{--bg:#f7efdd;--fg:#15345c;--ink:#111;--size:26px}
+body.dark{--bg:#000;--fg:#cfe0ff;--ink:#fff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:Georgia,serif}
+[hidden]{display:none!important}
+button{font:bold 19px Georgia,serif;padding:12px;border:3px solid var(--fg);border-radius:12px;background:var(--bg);color:var(--fg)}
+.screen{height:100%;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{text-align:center;color:var(--fg)}header svg{width:84px;margin-top:8px}h1{margin:0 0 8px;font-size:30px}
+#list,#page{flex:1;overflow:auto;padding:12px 18px}
+.row{display:flex;gap:8px;margin-bottom:10px}.row button:first-child{flex:1;text-align:left;overflow-wrap:anywhere;font-size:22px}
+.big{margin:10px;font-size:26px;background:var(--fg);color:var(--bg)}
+#page{font-size:var(--size);line-height:1.6;overflow-wrap:break-word}
+#page img{max-width:100%}#page img.photo{max-width:none;display:block}
+#page table{border-collapse:collapse}td,th{border:2px solid var(--fg);padding:6px 10px;min-width:3em}
+pre{white-space:pre-wrap;font:inherit}
+#bar{border-top:3px solid var(--fg);padding:6px}
+#bar div{display:flex;gap:4px;margin-top:4px}#bar div button{flex:1;padding:10px 2px;font-size:17px}
+#sizes{align-items:center}#sizes input{flex:3;min-width:0;height:34px}
+.pop{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;padding:20px}
+.pop>div{background:var(--bg);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px;width:100%;max-width:360px;font-size:22px;text-align:center}
+@media(orientation:landscape){header svg{display:none}#bar{display:flex;gap:8px}#bar div{flex:1;margin:0}}
+#page{touch-action:pan-x pan-y}mark{color:#000}
+.pg{position:relative;margin:0 auto 10px;background:#fff}.pg canvas{width:100%;height:100%;display:block}
+#colors{position:fixed;left:8px;right:8px;top:8px;z-index:5;display:flex;gap:6px;background:var(--bg);padding:6px;border:3px solid var(--fg);border-radius:12px}#colors button{flex:1;height:52px;color:#000;padding:0}
+.row.ch button{font-size:22px}
+.tl{position:absolute;inset:0;overflow:hidden;line-height:1}.tl span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0}.tl mark{color:transparent;opacity:.4}.editing .tl{display:none}
+</style></head><body>
+<div id="home" class="screen">
+<header><svg viewBox="0 0 100 100"><rect x="3" y="3" width="94" height="94" rx="22" fill="#f3e9d2" stroke="#15345c" stroke-width="6"/><g fill="none" stroke="#15345c" stroke-width="4" stroke-linejoin="round"><path d="M50 28Q32 18 14 27V77Q32 68 50 79Q68 68 86 77V27Q68 18 50 28V79"/></g><g fill="#15345c" font-size="24" font-weight="bold" text-anchor="middle"><text x="32" y="61">E</text><text x="68" y="61">R</text></g></svg><h1>Easy Reader</h1></header>
+<div id="list"></div><button class="big" id="add">+ Add</button><button class="big" id="save">Save backup</button><button class="big" id="load">Load backup</button><input type="file" id="bak" accept=".zip" hidden><input type="file" id="pick" accept=".pdf,.doc,.docx,.xlsx,.xls,.csv,.ods,.odt,.rtf,.txt,.md,.html,.htm,.epub,.jwpub,image/*" hidden></div>
+<div id="reader" class="screen" hidden><div id="page"></div>
+<div id="bar"><div id="sizes"><button id="minus">A-</button><input type="range" id="slider" min="16" max="72"><button id="plus">A+</button></div>
+<div><button id="up">▲ Up</button><button id="down">▼ Down</button><button id="toc">◀ Chapters</button><button id="mode">Dark</button><button id="edit">Edit</button><button id="home2">Home</button></div></div></div>
+<div id="colors" hidden><button style="background:#ffe866" data-c="#ffe866" aria-label="Yellow"></button><button style="background:#a5e6a0" data-c="#a5e6a0" aria-label="Green"></button><button style="background:#ff8a80" data-c="#ff8a80" aria-label="Red"></button><button style="background:#90caf9" data-c="#90caf9" aria-label="Blue"></button><button data-c="" style="background:#fff">Clear</button></div><div id="pop" class="pop" hidden><div></div></div>
+<script>
+const $=id=>document.getElementById(id),page=$('page');
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+let doc=null,marks={},editing=false;
+const libs={},mem=new Map();
+const need=async(...n)=>{for(const x of n)await(libs[x]||(libs[x]=new Promise((ok,no)=>{const t=document.createElement('script');t.src='lib/'+x+'.js';t.onload=ok;t.onerror=()=>{delete libs[x];t.remove();no(Error('Missing lib/'+x+'.js'))};document.head.append(t)})))};
+async function openPdf(f){await need('pdf');pdfjsLib.GlobalWorkerOptions.workerSrc='lib/pdf.worker.js';
+const t=new pdfjsLib.PDFDataRangeTransport(f.size,new Uint8Array(0));t.requestDataRange=async(a,b)=>t.onDataRange(a,new Uint8Array(await f.slice(a,b).arrayBuffer()));
+return pdfjsLib.getDocument({range:t,rangeChunkSize:262144,disableAutoFetch:true,disableStream:true}).promise}
+const busy=(t,v)=>{page.innerHTML='<p>'+t+'</p><progress style="width:100%;height:24px"'+(v===undefined?'':' value="'+v+'"')+'></progress>'};
+const get=(k,d)=>{try{return JSON.parse(localStorage[k])}catch(e){return d}},put=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
+
+const dbp=new Promise((ok,no)=>{const r=indexedDB.open('easyreader',1);r.onupgradeneeded=()=>r.result.createObjectStore('d',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function store(op,arg){const db=await dbp;return new Promise((ok,no)=>{const t=db.transaction('d','readwrite'),r=t.objectStore('d')[op](arg);t.oncomplete=()=>ok(r.result);t.onerror=()=>no(t.error)})}
+
+function ask(text,choices){return new Promise(ok=>{const box=$('pop').firstChild;box.textContent=text;for(const [label,val,color] of choices){const b=document.createElement('button');b.textContent=label;if(color){b.style.background=color;b.style.color='#000'}b.onclick=()=>{$('pop').hidden=true;ok(val)};box.append(b)}$('pop').hidden=false})}
+
+async function list(){const all=await store('getAll');$('list').innerHTML=all.length?'':'<p style="text-align:center;font-size:22px">Tap Add to choose a document.</p>';
+for(const d of all){const row=document.createElement('div');row.className='row';const o=document.createElement('button'),x=document.createElement('button');o.textContent=d.name;x.textContent='Remove';o.onclick=()=>open(d);
+x.onclick=async()=>{if(await ask('Remove '+d.name+'?',[['Keep it',0],['Remove',1]])){await store('delete',d.id);try{delete localStorage['m'+d.id];delete localStorage['p'+d.id]}catch(e){}list()}};row.append(o,x);$('list').append(row)}}
+
+$('add').onclick=()=>$('pick').click();
+$('pick').onchange=async()=>{const f=$('pick').files[0];$('pick').value='';if(!f)return;const d={id:String(Date.now()),name:f.name,file:f};
+if(/\.(jpe?g|png|gif|webp|bmp)$/i.test(f.name))d.words=await ask('What should Easy Reader do?',[['Read the words',true],['Just show the picture',false]]);
+try{await store('put',d)}catch(e){await ask('Could not save this file. The phone may be full.',[['OK']]);return}list();open(d)};
+
+function clean(html){const t=new DOMParser().parseFromString(html,'text/html');t.querySelectorAll('script,style,iframe,object,embed,link,meta,form,base,svg').forEach(e=>e.remove());
+t.querySelectorAll('*').forEach(e=>{for(const a of [...e.attributes])if(/^on|^style$|^id$/i.test(a.name)||(/href|src|action/i.test(a.name)&&!/^data:image/i.test(a.value)))e.removeAttribute(a.name)});return t.body.innerHTML}
+
+async function convert(d){const f=d.file,ext=d.name.split('.').pop().toLowerCase(),buf=()=>f.arrayBuffer();
+if(ext==='pdf'){const pdf=await openPdf(f);let h='';for(let i=1;i<=pdf.numPages;i++){const c=await(await pdf.getPage(i)).getTextContent();let p='',y=null;
+for(const it of c.items){const ny=it.transform[5];if(y!==null&&Math.abs(y-ny)>it.height*1.8){h+='<p>'+esc(p)+'</p>';p=''}else if(y!==null&&y!==ny)p+=' ';p+=it.str;y=ny}h+='<p>'+esc(p)+'</p>'}
+return h.replace(/<p>\s*<\/p>/g,'')||'<p>This PDF is a scan with no text. Add a photo of the page and choose Read the words.</p>'}
+if(ext==='docx')await need('mammoth');if(['xlsx','xls','csv','ods'].includes(ext))await need('xlsx');if(['epub','odt','jwpub'].includes(ext))await need('jszip');
+if(ext==='docx')return clean((await mammoth.convertToHtml({arrayBuffer:await buf()})).value);
+if(['xlsx','xls','csv','ods'].includes(ext)){const wb=XLSX.read(await buf());return wb.SheetNames.map(n=>'<h3>'+esc(n)+'</h3>'+clean(XLSX.utils.sheet_to_html(wb.Sheets[n]))).join('')}
+if(ext==='epub'){const z=await JSZip.loadAsync(await buf()),xml=s=>new DOMParser().parseFromString(s,'application/xml');
+const opfPath=xml(await z.file('META-INF/container.xml').async('string')).querySelector('rootfile').getAttribute('full-path'),opf=xml(await z.file(opfPath).async('string')),dir=opfPath.replace(/[^/]*$/,''),items={};
+opf.querySelectorAll('manifest item').forEach(i=>items[i.getAttribute('id')]=i.getAttribute('href'));
+const at=(h,base)=>decodeURIComponent(new URL(h,'http://z/'+base).pathname.slice(1)),names={};
+for(const i of opf.querySelectorAll('manifest item')){const nav=/\bnav\b/.test(i.getAttribute('properties')||''),ncx=i.getAttribute('media-type')==='application/x-dtbncx+xml';if(!nav&&!ncx)continue;
+const p=at(i.getAttribute('href'),opfPath),e=z.file(p);if(!e)continue;const x=xml(await e.async('string'));
+for(const n of x.querySelectorAll(ncx?'navPoint':'nav a[href]')){const h=ncx?n.querySelector('content').getAttribute('src'):n.getAttribute('href'),k=at(h,p);names[k]=names[k]||(ncx?n.querySelector('text'):n).textContent.trim()}}
+const out=[];
+for(const r of opf.querySelectorAll('spine itemref')){const path=at(items[r.getAttribute('idref')],opfPath),e=z.file(path);if(!e)continue;
+out.push({t:names[path]||'Part '+(out.length+1),load:async()=>{const t=new DOMParser().parseFromString(await e.async('string'),'text/html');
+for(const im of t.querySelectorAll('img')){const p=at(im.getAttribute('src')||'',path),f2=z.file(p);if(f2)im.setAttribute('src','data:image/'+(/png$/i.test(p)?'png':'jpeg')+';base64,'+await f2.async('base64'))}
+return clean(t.documentElement.outerHTML)}})}return out}
+if(ext==='odt'){const z=await JSZip.loadAsync(await buf()),x=new DOMParser().parseFromString(await z.file('content.xml').async('string'),'application/xml');return [...x.getElementsByTagName('*')].filter(e=>/^text:(p|h)$/.test(e.nodeName)).map(e=>'<p>'+esc(e.textContent)+'</p>').join('')}
+if(ext==='jwpub')return jwpub(await buf());
+if(ext==='doc')return '<p>Old .doc files can’t be opened. Save it as .docx, then add it again.</p>';
+if(d.words===false)return '<img class="photo" style="width:100%" src="'+URL.createObjectURL(f)+'">';
+if(d.words){await need('tesseract');const w=await Tesseract.createWorker(['eng','fra'],1,{logger:m=>{if(m.status==='recognizing text'&&doc&&doc.id===d.id)busy('Reading the words…',m.progress)},workerPath:new URL('lib/ocr-worker.js',location).href,corePath:new URL('lib/ocr-core.wasm.js',location).href,langPath:new URL('lib',location).href,workerBlobURL:false});
+const r=await w.recognize(f);await w.terminate();return r.data.text.split(/\n\s*\n/).map(p=>'<p>'+esc(p)+'</p>').join('')}
+const t=await f.text();if(/^html?$/.test(ext))return clean(t);
+if(ext==='rtf')return '<pre>'+esc(t.replace(/\{\\(\*|fonttbl|colortbl|stylesheet|info|pict)(?:[^{}]|\{[^{}]*\})*\}/g,'').replace(/\\par[d]?\b ?/g,'\n').replace(/\\'([0-9a-f]{2})/gi,(m,h)=>String.fromCharCode(parseInt(h,16))).replace(/\\[a-z]+-?\d* ?|[{}]/g,''))+'</pre>';
+return t.split(/\n\s*\n/).map(p=>'<pre>'+esc(p)+'</pre>').join('')}
+
+async function jwpub(data){await need('sql-wasm','sql-wasm-data');const z=await JSZip.loadAsync(data),inner=await JSZip.loadAsync(await z.file('contents').async('arraybuffer'));
+const SQL=await initSqlJs({wasmBinary:Uint8Array.from(atob(SQLWASM),c=>c.charCodeAt(0))}),db=new SQL.Database(await inner.file(/\.db$/)[0].async('uint8array'));
+const [lang,sym,year,issue]=db.exec('select MepsLanguageIndex,Symbol,Year,IssueTagNumber from Publication')[0].values[0];
+const card=lang+'_'+sym+'_'+year+(Number(issue)?'_'+issue:'');
+const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(card)));
+const c='11cbb5587e32846d4c26790c633da289f66fe5842a3a585ce1bc3a294af5ada7'.match(/../g).map(x=>parseInt(x,16));
+const k=hash.map((b,i)=>b^c[i]),key=await crypto.subtle.importKey('raw',k.slice(0,16),'AES-CBC',false,['decrypt']),out=[];
+for(const [title,content] of db.exec('select Title,Content from Document order by DocumentId')[0].values){if(!content)continue;
+out.push({t:title,load:async()=>{const plain=await crypto.subtle.decrypt({name:'AES-CBC',iv:k.slice(16)},key,content);
+return clean(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('deflate'))).text())}})}
+db.close();return out}
+
+let pdf=null,zoom=1,key='',chapters=null,seen=null;
+const isPic=()=>!!page.querySelector('img.photo'),zoomable=()=>pdf||isPic();
+function paint(root=page,k0=key){const list=get('h'+k0,[]);for(const m of list){const w=document.createTreeWalker(root,4);let n,pos=0;const hit=[];while(n=w.nextNode()){const end=pos+n.length;if(end>m.s&&pos<m.e)hit.push([n,Math.max(0,m.s-pos),Math.min(n.length,m.e-pos)]);pos=end}
+for(const [t,x,y] of hit){const r=document.createRange();r.setStart(t,x);r.setEnd(t,y);const k=document.createElement('mark');k.style.background=m.c;r.surroundContents(k)}}}
+const plainHTML=()=>{const c=page.cloneNode(true);c.querySelectorAll('mark').forEach(m=>m.replaceWith(...m.childNodes));return c.innerHTML};
+let picked=null;
+document.onselectionchange=()=>{const g=getSelection();if(!doc||editing||!g.rangeCount||g.isCollapsed||!page.contains(g.anchorNode))return;
+const n=g.anchorNode,root=pdf?(n.nodeType===1?n:n.parentElement).closest('.tl'):page;if(!root||!root.contains(g.focusNode))return;
+const r=g.getRangeAt(0),before=document.createRange();before.setStart(root,0);before.setEnd(r.startContainer,r.startOffset);const a=before.toString().length;
+picked={s:a,e:a+r.toString().length,root,k:pdf?doc.id+':p'+root.parentElement.dataset.n:key};$('colors').hidden=false};
+$('colors').onpointerdown=e=>e.preventDefault();
+$('colors').onclick=e=>{const c=e.target.dataset.c;if(c===undefined||!picked)return;const {s:from,e:to,root,k}=picked;
+const list=get('h'+k,[]).filter(m=>m.e<=from||m.s>=to);if(c)list.push({s:from,e:to,c});put('h'+k,list);
+root.querySelectorAll('mark').forEach(m=>m.replaceWith(...m.childNodes));root.normalize();paint(root,k);getSelection().removeAllRanges();$('colors').hidden=true};
+function buttons(){const text=!zoomable(),inList=chapters&&key===doc.id;$('up').hidden=$('down').hidden=!text||!!inList;$('toc').hidden=!chapters||!!inList;
+$('sizes').hidden=!!inList;
+$('edit').hidden=!(pdf||/\.(docx|txt|md|rtf|odt|xlsx|xls|csv|ods)$/i.test(doc.name));$('edit').textContent=editing?'Save':'Edit';
+const s=$('slider');s.min=text?16:100;s.max=text?72:600;s.value=text?get('size',26):zoom*100}
+function reset(){if(seen)seen.disconnect();editing=false;page.contentEditable=false;page.style.touchAction='';$('colors').hidden=true;zoom=1;page.classList.remove('editing')}
+async function open(d,asText){doc=d;reset();pdf=null;chapters=null;key=d.id;$('home').hidden=true;$('reader').hidden=false;$('bar').hidden=false;busy('Opening…');await new Promise(r=>setTimeout(r,50));
+try{if(/\.pdf$/i.test(d.name)&&!asText){const p=await openPdf(d.edited||d.file);if(doc!==d)return;pdf=p;await layout()}
+else{let out=typeof d.edited==='string'?d.edited:mem.get(d.id)||d.cache;
+if(!out){out=await convert(d);if(Array.isArray(out)){mem.clear();mem.set(d.id,out)}else if(d.words!==false){d.cache=out;store('put',d).catch(()=>{})}}
+if(doc!==d)return;
+if(Array.isArray(out)){chapters=out;contents()}else{page.innerHTML=out;paint()}}}
+catch(e){page.innerHTML='<p>This file could not be opened.</p><p style="font-size:16px">'+esc(d.name+': '+(e&&e.message||e))+'</p>'}
+buttons();if(!chapters)page.scrollTop=get('p'+d.id,0)*page.scrollHeight}
+function contents(){key=doc.id;page.innerHTML='';chapters.forEach((c,i)=>{const r=document.createElement('div');r.className='row ch';const b=document.createElement('button');b.textContent=c.t;b.onclick=async()=>{const d=doc;busy('Opening…');try{const h=await c.load();if(doc!==d)return;key=d.id+':'+i;page.innerHTML=h||'<p>This part is empty.</p>';paint();page.scrollTop=0;buttons()}catch(e){page.innerHTML='<p>This chapter could not be opened. Tap Chapters and try another.</p>';key='';buttons()}};r.append(b);page.append(r)});page.scrollTop=0}
+async function layout(){page.innerHTML='';const first=(await pdf.getPage(1)).getViewport({scale:1});
+seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)draw(e.target);else e.target.textContent=''}),{root:page,rootMargin:'300px'});
+for(let i=1;i<=pdf.numPages;i++){const d=document.createElement('div');d.className='pg';d.dataset.n=i;d.style.width=zoom*100+'%';d.style.aspectRatio=first.width+'/'+first.height;page.append(d);seen.observe(d)}}
+async function draw(box){const p=await pdf.getPage(+box.dataset.n),v1=p.getViewport({scale:1});box.style.aspectRatio=v1.width+'/'+v1.height;
+const scale=Math.min(box.clientWidth*(devicePixelRatio||1)/v1.width,Math.sqrt(12e6/(v1.width*v1.height))),v=p.getViewport({scale}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;
+await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise;const tl=document.createElement('div');tl.className='tl';const tv=p.getViewport({scale:box.clientWidth/v1.width});tl.style.setProperty('--scale-factor',tv.scale);
+box.textContent='';box.append(c,tl);box.view=v;pen(box,c,p);
+await pdfjsLib.renderTextLayer({textContentSource:await p.getTextContent(),container:tl,viewport:tv}).promise;paint(tl,doc.id+':p'+box.dataset.n)}
+function pen(box,c,p){let from=null;const at=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
+c.onpointerdown=e=>{if(editing)from=at(e)};
+c.onpointerup=async e=>{if(!from)return;const a=from,b=at(e);from=null;const tap=Math.hypot(b[0]-a[0],b[1]-a[1])<10;const text=tap?await note():null;if(tap&&!text)return;
+try{await need('pdf-lib');const L=PDFLib,d=await L.PDFDocument.load(await(doc.edited||doc.file).arrayBuffer()),pg=d.getPage(+box.dataset.n-1),A=box.view.convertToPdfPoint(...a),B=box.view.convertToPdfPoint(...b),red=L.rgb(.85,0,0);
+if(tap)pg.drawText(text,{x:A[0],y:A[1],size:14,color:red,rotate:L.degrees(p.rotate)});else pg.drawLine({start:{x:A[0],y:A[1]},end:{x:B[0],y:B[1]},thickness:2,color:red});
+doc.edited=new Blob([await d.save()],{type:'application/pdf'});await store('put',doc);pdf=await openPdf(doc.edited);draw(box)}catch(err){ask('Could not save that change.',[['OK']])}}}
+function note(){return new Promise(ok=>{const box=$('pop').firstChild;box.textContent='Write a note';const i=document.createElement('input');i.style.cssText='font-size:22px;padding:8px';box.append(i);for(const [l,keep] of [['Add',1],['Cancel',0]]){const b=document.createElement('button');b.textContent=l;b.onclick=()=>{$('pop').hidden=true;ok(keep?i.value.trim():'')};box.append(b)}$('pop').hidden=false;i.focus()})}
+function setZoom(z){const x=(page.scrollLeft+page.clientWidth/2)/page.scrollWidth,y=(page.scrollTop+page.clientHeight/2)/page.scrollHeight;zoom=Math.max(1,Math.min(6,z));
+page.querySelectorAll('.pg,img.photo').forEach(e=>e.style.width=zoom*100+'%');page.scrollLeft=x*page.scrollWidth-page.clientWidth/2;page.scrollTop=y*page.scrollHeight-page.clientHeight/2;$('slider').value=zoom*100}
+const sharpen=()=>page.querySelectorAll('.pg').forEach(b=>{if(b.firstChild)draw(b)});
+function setSize(v){if(zoomable()){setZoom(v/100);return}v=Math.max(16,Math.min(72,v));const r=page.scrollTop/page.scrollHeight;document.documentElement.style.setProperty('--size',v+'px');put('size',v);$('slider').value=v;page.scrollTop=r*page.scrollHeight}
+$('slider').oninput=e=>setSize(+e.target.value);$('slider').onchange=sharpen;
+const step=n=>{setSize(+$('slider').value+n*(zoomable()?50:4));sharpen()};$('plus').onclick=()=>step(1);$('minus').onclick=()=>step(-1);
+let pinch=0,z0=1;const gap=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+page.addEventListener('touchstart',e=>{if(e.touches.length===2){pinch=gap(e.touches);z0=+$('slider').value}},{passive:true});
+page.addEventListener('touchmove',e=>{if(pinch&&e.touches.length===2){e.preventDefault();setSize(Math.round(z0*gap(e.touches)/pinch))}},{passive:false});
+page.addEventListener('touchend',e=>{if(pinch&&e.touches.length<2){pinch=0;sharpen()}});
+const jump=n=>page.scrollBy({top:n*page.clientHeight*.85,behavior:'smooth'});$('down').onclick=()=>jump(1);$('up').onclick=()=>jump(-1);
+function theme(on){document.body.classList.toggle('dark',on);$('mode').textContent=on?'Light':'Dark';put('dark',on)}$('mode').onclick=()=>theme(!get('dark',false));
+page.onscroll=()=>{if(doc&&!chapters)put('p'+doc.id,page.scrollTop/page.scrollHeight)};
+$('toc').onclick=()=>{contents();buttons()};
+$('edit').onclick=async()=>{editing=!editing;if(pdf){page.classList.toggle('editing',editing);page.style.touchAction=editing?'none':'';if(editing)await ask('Drag to draw a line. Tap to write a note. Tap Save to finish.',[['OK']])}else{page.contentEditable=editing;if(!editing){doc.edited=clean(plainHTML());await store('put',doc);paint()}}buttons()};
+$('home2').onclick=async()=>{if(editing)await $('edit').onclick();reset();doc=null;pdf=null;chapters=null;page.innerHTML='';$('reader').hidden=true;$('home').hidden=false};
+const mine=k=>/^([hp]\d|size$|dark$)/.test(k);
+$('save').onclick=async()=>{try{await need('jszip');const z=new JSZip(),docs=[];
+for(const d of await store('getAll')){z.file('files/'+d.id,await d.file.arrayBuffer());const m={id:d.id,name:d.name,type:d.file.type,words:d.words};
+if(typeof d.edited==='string')m.text=d.edited;else if(d.edited){z.file('edited/'+d.id,await d.edited.arrayBuffer());m.blob=true}docs.push(m)}
+const marks={};for(const k of Object.keys(localStorage))if(mine(k))marks[k]=localStorage[k];
+z.file('backup.json',JSON.stringify({app:'EasyReader',docs,marks}));
+const name='EasyReader-backup-'+new Date().toISOString().slice(0,10)+'.zip',out=new File([await z.generateAsync({type:'blob'})],name,{type:'application/zip'});
+if(/Android|iPhone|iPad/.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[out]})){await navigator.share({files:[out]});return}
+const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+await ask('Backup sent to your Downloads folder: '+name,[['OK']])}
+catch(e){if(e.name!=='AbortError')await ask('Could not save the backup.',[['OK']])}};
+$('load').onclick=()=>$('bak').click();
+$('bak').onchange=async()=>{const f=$('bak').files[0];$('bak').value='';if(!f)return;
+try{await need('jszip');const z=await JSZip.loadAsync(await f.arrayBuffer()),b=JSON.parse(await z.file('backup.json').async('string'));if(b.app!=='EasyReader')throw 0;
+if(!await ask('Load this backup? Documents in it replace older copies here.',[['Cancel',0],['Load',1]]))return;
+for(const m of b.docs){const d={id:m.id,name:m.name,words:m.words,file:new Blob([await z.file('files/'+m.id).async('arraybuffer')],{type:m.type})};
+if(m.text!==undefined)d.edited=m.text;if(m.blob)d.edited=new Blob([await z.file('edited/'+m.id).async('arraybuffer')],{type:'application/pdf'});await store('put',d)}
+for(const [k,v] of Object.entries(b.marks))if(mine(k))localStorage[k]=v;
+mem.clear();theme(get('dark',false));document.documentElement.style.setProperty('--size',get('size',26)+'px');await list();await ask('Backup loaded.',[['OK']])}
+catch(e){await ask('That is not an Easy Reader backup, or it is damaged.',[['OK']])}};
+theme(get('dark',false));document.documentElement.style.setProperty('--size',get('size',26)+'px');list();
+if(!get('hello',false))ask('Welcome! Tap Add to open a file. Select words to highlight them.',[['Got it',1]]).then(()=>put('hello',true));
+// Files handed over by the wrapper: openSharedFile(url or data: URI, name)
+window.openSharedFile=async(src,name)=>{try{const b=src instanceof Blob?src:await(await fetch(src)).blob();
+if(doc)await $('home2').onclick();
+const d={id:String(Date.now()),name:name||src.name||decodeURIComponent(String(src).split('/').pop()),file:b};
+if(/\.(jpe?g|png|gif|webp|bmp)$/i.test(d.name))d.words=await ask('What should Easy Reader do?',[['Read the words',true],['Just show the picture',false]]);
+await store('put',d);list();open(d)}catch(e){await ask('That file could not be opened. Use the Add button instead.',[['OK']])}};
+if(window.launchQueue)launchQueue.setConsumer(async p=>{if(p.files&&p.files.length){const f=await p.files[0].getFile();openSharedFile(f,f.name)}});
+const q=new URLSearchParams(location.search);if(q.get('file'))openSharedFile(q.get('file'),q.get('name'));
+</script></body></html>
